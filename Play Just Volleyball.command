@@ -1,0 +1,215 @@
+#!/bin/bash
+# Play just volleyball on a Mac.
+#
+# Double-click this file. The first time, it sets everything up (about
+# 10 minutes plus the game download). After that it just starts the game.
+#
+# Everything it installs lives in:
+#   ~/Library/Application Support/JustVolleyball
+# Delete that folder to uninstall.
+#
+# Options (for troubleshooting, run from Terminal):
+#   --reset-steam   reinstall the Steam fix, then play
+#   --stop          close the game and Steam
+#   --uninstall     delete everything this script installed
+set -u
+
+APPID=5037200
+WINE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.21/wine-staging-11.21-osx64.tar.xz"
+WINE_SHA256="d7bcd5abf4df27aae397a7898aef074fea4a2e0b51e0a55aa9659517bbf9d452"
+STEAM_URL="https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe"
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+DATA=${JV_HOME:-"$HOME/Library/Application Support/JustVolleyball"}
+RUNTIME="$DATA/runtime"
+WINE_ROOT="$RUNTIME/Wine Staging.app/Contents/Resources/wine"
+WINE="$WINE_ROOT/bin/wine"
+WINESERVER="$WINE_ROOT/bin/wineserver"
+LOGS="$DATA/logs"
+LOG="$LOGS/setup.log"
+
+export WINEPREFIX="$DATA/prefix"
+export WINEDEBUG=-all MVK_CONFIG_LOG_LEVEL=0 WINEMSYNC=0 WINEESYNC=0
+export WINEDLLOVERRIDES="mscoree,mshtml=" # skip the Mono/Gecko install prompts
+
+STEAM_DIR="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
+MANIFEST="$STEAM_DIR/steamapps/appmanifest_$APPID.acf"
+STEAM_FLAGS=(-noverifyfiles -norepairfiles -nobootstrapupdate)
+
+# ---------- output helpers ----------
+bold=$(printf '\033[1m'); green=$(printf '\033[32m'); red=$(printf '\033[31m'); off=$(printf '\033[0m')
+step() { printf '\n%s==> %s%s\n' "$bold" "$*" "$off"; echo "== $*" >> "$LOG"; }
+say()  { printf '    %s\n' "$*"; }
+fail() {
+    printf '\n%sSomething went wrong:%s %s\n' "$red" "$off" "$*"
+    printf 'A log is in: %s\n' "$LOGS"
+    printf 'Send that folder to whoever gave you this script.\n\n'
+    read -r -p "Press Return to close." _ || true
+    exit 1
+}
+wine_run() { "$WINE" "$@" >> "$LOG" 2>&1; }
+stop_all() { [ -x "$WINESERVER" ] && "$WINESERVER" -k >/dev/null 2>&1; true; }
+
+# ---------- setup steps ----------
+preflight() {
+    [ "$(uname -s)" = Darwin ] || fail "This only works on a Mac."
+    [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "This needs an Apple Silicon Mac (M1 or newer)."
+    major=$(sw_vers -productVersion | cut -d. -f1)
+    [ "$major" -ge 14 ] || fail "This needs macOS 14 (Sonoma) or newer. Update macOS in System Settings first."
+
+    if [ ! -d "$RUNTIME" ]; then
+        free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
+        [ "$free_gb" -ge 3 ] || fail "Not enough free disk space. You need about 3 GB, and have ${free_gb} GB."
+    fi
+
+    if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+        step "Installing Rosetta 2 (Apple's translator for Intel apps)"
+        say "Your Mac will ask for your login password. Nothing shows while you type; that's normal."
+        sudo /usr/sbin/softwareupdate --install-rosetta --agree-to-license >> "$LOG" 2>&1 \
+            || fail "Couldn't install Rosetta 2."
+    fi
+}
+
+install_wine() {
+    [ -x "$WINE" ] && return
+    step "Downloading Wine (lets Windows games run on a Mac, about 230 MB)"
+    mkdir -p "$DATA/cache"
+    tarball="$DATA/cache/wine.tar.xz"
+    if [ -f "${JV_WINE_TARBALL:-}" ]; then
+        cp "$JV_WINE_TARBALL" "$tarball"
+    else
+        curl -fL --progress-bar -o "$tarball" "$WINE_URL" || fail "Download failed. Check your internet connection and try again."
+    fi
+    got=$(shasum -a 256 "$tarball" | cut -d' ' -f1)
+    [ "$got" = "$WINE_SHA256" ] || { rm -f "$tarball"; fail "The Wine download was damaged. Try again."; }
+    say "Unpacking..."
+    rm -rf "$RUNTIME.tmp" && mkdir -p "$RUNTIME.tmp"
+    tar -xJf "$tarball" -C "$RUNTIME.tmp" || fail "Couldn't unpack Wine."
+    xattr -dr com.apple.quarantine "$RUNTIME.tmp" 2>/dev/null
+    mv "$RUNTIME.tmp" "$RUNTIME" && rm -f "$tarball"
+}
+
+make_prefix() {
+    [ -f "$WINEPREFIX/system.reg" ] && return
+    step "Creating the Windows environment"
+    wine_run wineboot -i || fail "Wine couldn't start."
+    "$WINESERVER" -w
+}
+
+install_steam() {
+    [ -f "$STEAM_DIR/steam.exe" ] && return
+    step "Installing Steam for Windows (the game needs it to run)"
+    curl -fsSL -o "$DATA/cache/SteamSetup.exe" "$STEAM_URL" || fail "Couldn't download Steam."
+    wine_run "$DATA/cache/SteamSetup.exe" /S
+    "$WINESERVER" -w
+    [ -f "$STEAM_DIR/steam.exe" ] || fail "Steam didn't install."
+}
+
+helper_ok() {
+    # True when every Steam web helper is our small wrapper (under 500 KB).
+    found=0
+    for f in "$STEAM_DIR/bin/cef/"cef.win*/steamwebhelper.exe; do
+        [ -f "$f" ] || continue
+        found=1
+        [ "$(stat -f %z "$f")" -lt 500000 ] || return 1
+    done
+    [ $found = 1 ]
+}
+
+fix_steam_window() {
+    # Steam's window is black and sign-in fails under Wine unless its web
+    # helper runs in single-process mode. Swap in a small wrapper that adds
+    # those flags. Steam can undo this when it updates, so check every launch.
+    for d in "$STEAM_DIR/bin/cef/"cef.win*; do
+        f="$d/steamwebhelper.exe"
+        [ -f "$f" ] || continue
+        if [ "${1:-}" = force ] || [ "$(stat -f %z "$f")" -gt 500000 ]; then
+            [ "$(stat -f %z "$f")" -gt 500000 ] && mv -f "$f" "$d/steamwebhelper_real.exe"
+            cp "$HERE/support/steamwebhelper.exe" "$f"
+            echo "installed wrapper in $d" >> "$LOG"
+        fi
+    done
+}
+
+first_steam_update() {
+    helper_ok && return
+    [ -n "$(ls -d "$STEAM_DIR/bin/cef/"cef.win* 2>/dev/null)" ] && { fix_steam_window; return; }
+    step "Letting Steam update itself (a few minutes)"
+    say "A Steam window may appear and stay black. Ignore it; this script closes it."
+    "$WINE" "$STEAM_DIR/steam.exe" >> "$LOGS/steam-update.log" 2>&1 &
+    # The web helper appears once Steam has finished updating.
+    for _ in $(seq 1 600); do
+        [ -n "$(ls "$STEAM_DIR/bin/cef/"cef.win*/steamwebhelper.exe 2>/dev/null)" ] && break
+        sleep 1
+    done
+    [ -n "$(ls "$STEAM_DIR/bin/cef/"cef.win*/steamwebhelper.exe 2>/dev/null)" ] || { stop_all; fail "Steam didn't finish updating within 10 minutes."; }
+    sleep 20   # let it finish writing files
+    stop_all; sleep 2
+    fix_steam_window
+    helper_ok || fail "Couldn't apply the Steam window fix."
+}
+
+game_installed() {
+    [ -f "$MANIFEST" ] || return 1
+    flags=$(awk -F'"' '/"StateFlags"/ {print $4}' "$MANIFEST")
+    [ -n "$flags" ] && [ $(( flags & 4 )) -ne 0 ]
+}
+
+game_running() { pgrep -f 'volleyball\.exe' >/dev/null 2>&1; }
+
+install_game() {
+    game_installed && return
+    step "Sign in to Steam and install just volleyball"
+    say "1. Sign in to Steam in the window that opens (only needed once)."
+    say "2. When it asks, click Install."
+    say "The game starts on its own when the download finishes. Keep this window open."
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" "steam://install/$APPID" >> "$LOGS/steam.log" 2>&1 &
+    until game_installed; do sleep 5; done
+    say "${green}Installed.${off}"
+}
+
+play() {
+    step "Starting just volleyball"
+    say "Steam opens first; the game follows a few seconds later."
+    # Godot's default (Direct3D 12) doesn't work here; Vulkan runs on Metal via MoltenVK.
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID --rendering-driver vulkan \
+        >> "$LOGS/steam.log" 2>&1 &
+
+    for _ in $(seq 1 180); do game_running && break; sleep 1; done
+    if ! game_running; then
+        say "The game hasn't started yet. If Steam is showing an update or a message, deal with it there;"
+        say "otherwise press Play in Steam. This window closes Steam when you quit the game."
+        until game_running; do sleep 3; done
+    fi
+    say "${green}Have fun!${off} You can minimise this window, but don't close it."
+    while game_running; do sleep 3; done
+    say "Game closed. Shutting down Steam..."
+    sleep 3
+    stop_all
+}
+
+# ---------- main ----------
+mkdir -p "$LOGS"
+: > "$LOG"
+case "${1:-}" in
+    --stop) stop_all; echo "Stopped."; exit 0 ;;
+    --uninstall)
+        read -r -p "Delete $DATA (Steam, the game and its saves)? Type yes: " a
+        [ "$a" = yes ] && { stop_all; rm -rf "$DATA"; echo "Removed."; }
+        exit 0 ;;
+    --reset-steam) RESET=1 ;;
+    "") RESET=0 ;;
+    *) echo "Unknown option: $1"; exit 2 ;;
+esac
+
+printf '%sjust volleyball for Mac%s\n' "$bold" "$off"
+preflight
+install_wine
+make_prefix
+install_steam
+stop_all
+first_steam_update
+if [ $RESET = 1 ]; then fix_steam_window force; else fix_steam_window; fi
+install_game
+play
+exit 0

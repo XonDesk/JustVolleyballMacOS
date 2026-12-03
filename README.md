@@ -1,0 +1,48 @@
+# just volleyball for Mac
+
+An unofficial script that runs **just volleyball** (Steam) on Apple Silicon Macs. It uses Wine, open-source software that runs Windows programs, to run the Windows version of the game. You need to own the game on Steam.
+
+## How to play
+
+1. Download this folder: green **Code** button → **Download ZIP**, then double-click the zip to unpack it.
+2. Double-click **Play Just Volleyball.command**.
+   - The first time, macOS may say it "cannot be opened" or "cannot verify the developer". Click **Done** (or **OK**), then open **System Settings → Privacy & Security**, scroll down, and click **Open Anyway** next to "Play Just Volleyball.command". Confirm with your password.
+3. A Terminal window opens and sets everything up. The first time this takes about 10 minutes:
+   - It may ask for your Mac password to install Rosetta 2. Nothing appears while you type; that's normal.
+   - A Steam window opens. Sign in with your Steam account and click **Install** for just volleyball.
+   - The game starts by itself once it has downloaded.
+4. Next time, just double-click **Play Just Volleyball.command** again. The game starts in under a minute.
+
+Keep the Terminal window open while you play. When you quit the game, Steam closes too.
+
+**Can't get step 2 to work?** Open Terminal (press ⌘-Space, type Terminal and press Return), type `bash ` with a space after it, drag **Play Just Volleyball.command** into the Terminal window, and press Return.
+
+## Requirements
+
+- A Mac with Apple Silicon (M1 or newer)
+- macOS 14 Sonoma or newer
+- About 3 GB of free space
+- just volleyball in your Steam library
+
+## Problems
+
+| Problem | Fix |
+|---|---|
+| Steam window is black or sign-in fails | In Terminal, run the script with `--reset-steam` (`bash`, a space, drag the file in, then type ` --reset-steam`) |
+| Game or Steam got stuck | Run it with `--stop`, then double-click it again |
+| Anything else | Send the folder `~/Library/Application Support/JustVolleyball/logs` to whoever gave you this |
+
+To uninstall, run it with `--uninstall`, or delete `~/Library/Application Support/JustVolleyball`.
+
+## How it works
+
+- Downloads Gcenx's Wine Staging 11.21 build for macOS and checks its SHA-256.
+- Creates a Windows environment in `~/Library/Application Support/JustVolleyball/prefix` and installs Windows Steam into it.
+- Replaces Steam's `steamwebhelper.exe` with a small wrapper (`support/`). The wrapper restarts the real helper with `--disable-gpu --single-process`, which fixes Steam's black window and failed sign-in under Wine. Every launch re-checks the wrapper, because Steam updates replace it.
+- Starts the game with `--rendering-driver vulkan`. Godot uses Vulkan, which MoltenVK (bundled with Wine) translates to Metal.
+
+To rebuild the wrapper: `brew install mingw-w64 && make -C support`.
+
+## Licences
+
+The script and wrapper are MIT. Wine is LGPL-2.1-or-later and is downloaded, not included. just volleyball and Steam belong to their owners; this repo contains no game files.
