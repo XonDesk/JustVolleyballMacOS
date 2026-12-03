@@ -155,7 +155,7 @@ game_installed() {
     [ -n "$flags" ] && [ $(( flags & 4 )) -ne 0 ]
 }
 
-game_running() { pgrep -f 'volleyball\.exe' >/dev/null 2>&1; }
+game_running() { pgrep -U "$(id -u)" -f 'volleyball\.exe' >/dev/null 2>&1; }
 
 install_game() {
     game_installed && return
