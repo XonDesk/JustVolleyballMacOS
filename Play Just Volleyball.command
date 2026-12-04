@@ -15,7 +15,7 @@
 set -u
 
 APPID=5037200
-WINE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.21/wine-staging-11.21-osx64.tar.xz"
+WINE_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.21/wine-staging-11.21-macos-x64.tar.xz"
 WINE_SHA256="d7bcd5abf4df27aae397a7898aef074fea4a2e0b51e0a55aa9659517bbf9d452"
 STEAM_URL="https://cdn.akamai.steamstatic.com/client/installer/SteamSetup.exe"
 
