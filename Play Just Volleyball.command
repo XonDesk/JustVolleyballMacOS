@@ -89,9 +89,16 @@ install_wine() {
     mv "$RUNTIME.tmp" "$RUNTIME" && rm -f "$tarball"
 }
 
+rosetta_note() {
+    say "If macOS shows \"App Update Required ... Wine Staging ... will not open in macOS 28\","
+    say "you can ignore it: the game works on this version of macOS. (Apple is phasing out"
+    say "Rosetta, which Wine uses, in macOS 28.)"
+}
+
 make_prefix() {
     [ -f "$WINEPREFIX/system.reg" ] && return
     step "Creating the Windows environment"
+    rosetta_note
     wine_run wineboot -i || fail "Wine couldn't start."
     "$WINESERVER" -w
 }
@@ -188,6 +195,7 @@ install_game() {
 play() {
     step "Starting just volleyball"
     say "Steam opens first; the game follows a few seconds later."
+    [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ] && rosetta_note
     # Godot's default (Direct3D 12) doesn't work here; Vulkan runs on Metal via MoltenVK.
     "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID --rendering-driver vulkan \
         >> "$LOGS/steam.log" 2>&1 &
