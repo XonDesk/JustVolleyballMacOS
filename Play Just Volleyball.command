@@ -10,6 +10,7 @@
 #
 # Options (for troubleshooting, run from Terminal):
 #   --reset-steam   reinstall the Steam fix, then play
+#   --steam         set up if needed and open Steam, without starting the game
 #   --stop          close the game and Steam
 #   --uninstall     delete everything this script installed
 set -u
@@ -314,6 +315,7 @@ case "${1:-}" in
         [ "$a" = yes ] && { stop_all; rm -rf "$DATA"; echo "Removed."; }
         exit 0 ;;
     --reset-steam) RESET=1 ;;
+    --steam) RESET=0 STEAM_ONLY=1 ;;
     "") RESET=0 ;;
     *) echo "Unknown option: $1"; exit 2 ;;
 esac
@@ -329,6 +331,10 @@ if [ $RESET = 1 ]; then fix_steam_window force; else fix_steam_window; fi
 isolate_prefix
 configure_game
 start_steam
+if [ "${STEAM_ONLY:-0}" = 1 ]; then
+    say "${green}Steam is open.${off} Close it from its menu (Steam > Exit) when you're done."
+    exit 0
+fi
 install_game
 play
 exit 0
