@@ -186,6 +186,18 @@ wait_for_sign_in() {
     sleep 10   # let Steam finish loading your library and cloud state
 }
 
+wait_for_cloud_idle() {
+    # After an install (and at sign-in) Steam downloads cloud saves in the
+    # background. A launch sent mid-download fails with "sync failed", so wait
+    # until Steam's cloud log has been quiet for 10 seconds (at most 2 minutes).
+    cloud_log="$STEAM_DIR/logs/cloud_log.txt"
+    for _ in $(seq 1 60); do
+        [ -f "$cloud_log" ] || return 0
+        [ $(( $(date +%s) - $(stat -f %m "$cloud_log") )) -ge 10 ] && return 0
+        sleep 2
+    done
+}
+
 backup_saves() {
     # A copy of the save folder before and after every session, newest 10 kept.
     [ -d "$SAVE_DIR" ] || return 0
@@ -224,6 +236,8 @@ play() {
     # Launch only once Steam is online, so it can sync your cloud saves down
     # before the game starts (Steam does the sync itself as part of -applaunch).
     wait_for_sign_in
+    say "Waiting for Steam to finish syncing your cloud saves..."
+    wait_for_cloud_idle
     backup_saves before
     say "Steam syncs your cloud saves, then starts the game."
     say "If Steam says it couldn't sync, choose Retry, not Play Anyway, so an old save can't replace a newer one."
