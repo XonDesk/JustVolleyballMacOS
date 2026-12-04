@@ -41,7 +41,7 @@ To uninstall, run it with `--uninstall`, or delete `~/Library/Application Suppor
 - Downloads Gcenx's Wine Staging 11.21 build for macOS and checks its SHA-256.
 - Creates a Windows environment in `~/Library/Application Support/JustVolleyball/prefix` and installs Windows Steam into it.
 - Replaces Steam's `steamwebhelper.exe` with a small wrapper (`support/`). The wrapper restarts the real helper with `--disable-gpu --single-process`, which fixes Steam's black window and failed sign-in under Wine. Every launch re-checks the wrapper, because Steam updates replace it.
-- Starts the game with `--rendering-driver vulkan`. Godot uses Vulkan, which MoltenVK (bundled with Wine) translates to Metal.
+- Turns off Direct3D 12 for `volleyball.exe` in Wine's settings. Wine's Direct3D 12 can't build the game's graphics pipelines and crashes, so Godot falls back to Vulkan, which MoltenVK (bundled with Wine) translates to Metal.
 
 To rebuild the wrapper: `brew install mingw-w64 && make -C support`.
 

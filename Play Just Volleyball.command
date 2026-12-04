@@ -164,6 +164,19 @@ game_installed() {
 
 game_running() { pgrep -U "$(id -u)" -f 'volleyball\.exe' >/dev/null 2>&1; }
 
+configure_game() {
+    # Wine offers Direct3D 12 (via vkd3d), which Godot picks by default but
+    # which can't build the game's pipelines here: it fails and then crashes.
+    # Turn D3D12 off for volleyball.exe only, so Godot falls back to Vulkan
+    # (MoltenVK -> Metal). Steam doesn't pass extra launch arguments through,
+    # so --rendering-driver can't do this.
+    grep -q 'AppDefaults\\\\volleyball.exe\\\\DllOverrides' "$WINEPREFIX/user.reg" 2>/dev/null && return
+    key='HKCU\Software\Wine\AppDefaults\volleyball.exe\DllOverrides'
+    wine_run reg add "$key" /v d3d12 /d "" /f
+    wine_run reg add "$key" /v d3d12core /d "" /f
+    "$WINESERVER" -w
+}
+
 CONN_LOG="$STEAM_DIR/logs/connection_log.txt"
 SAVE_DIR="$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/Godot/app_userdata/volleyball"
 
@@ -241,8 +254,7 @@ play() {
     backup_saves before
     say "Steam syncs your cloud saves, then starts the game."
     say "If Steam says it couldn't sync, choose Retry, not Play Anyway, so an old save can't replace a newer one."
-    # Godot's default (Direct3D 12) doesn't work here; Vulkan runs on Metal via MoltenVK.
-    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID --rendering-driver vulkan >> "$LOGS/steam.log" 2>&1 &
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID >> "$LOGS/steam.log" 2>&1 &
 
     for _ in $(seq 1 180); do game_running && break; sleep 1; done
     if ! game_running; then
@@ -280,6 +292,7 @@ install_steam
 stop_all
 first_steam_update
 if [ $RESET = 1 ]; then fix_steam_window force; else fix_steam_window; fi
+configure_game
 start_steam
 install_game
 play
