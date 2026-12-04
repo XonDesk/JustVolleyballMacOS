@@ -164,28 +164,54 @@ game_installed() {
 
 game_running() { pgrep -U "$(id -u)" -f 'volleyball\.exe' >/dev/null 2>&1; }
 
+CONN_LOG="$STEAM_DIR/logs/connection_log.txt"
+SAVE_DIR="$WINEPREFIX/drive_c/users/$USER/AppData/Roaming/Godot/app_userdata/volleyball"
+
+start_steam() {
+    # Remember how much of Steam's connection log already exists, so we only
+    # count sign-ins from this session.
+    CONN_OFFSET=$(stat -f %z "$CONN_LOG" 2>/dev/null || echo 0)
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" >> "$LOGS/steam.log" 2>&1 &
+}
+
+steam_signed_in() {
+    [ -f "$CONN_LOG" ] &&
+        tail -c +$((CONN_OFFSET + 1)) "$CONN_LOG" | grep -q 'Logged On.*processing complete'
+}
+
+wait_for_sign_in() {
+    steam_signed_in && return
+    say "Waiting for Steam to sign in..."
+    until steam_signed_in; do sleep 2; done
+    sleep 10   # let Steam finish loading your library and cloud state
+}
+
+backup_saves() {
+    # A copy of the save folder before and after every session, newest 10 kept.
+    [ -d "$SAVE_DIR" ] || return 0
+    dest="$DATA/save-backups/$(date +%Y-%m-%d_%H%M%S)-$1"
+    mkdir -p "$dest" && cp -Rp "$SAVE_DIR/" "$dest/" 2>> "$LOG"
+    ls -1d "$DATA/save-backups/"*/ 2>/dev/null | sort | sed -e :a -e '$d;N;2,10ba' -e 'P;D' |
+        while read -r old; do rm -rf "$old"; done
+}
+
 install_game() {
     game_installed && return
     step "Sign in to Steam and install just volleyball"
     say "1. Sign in to Steam in the window that opens (only needed once)."
     say "2. When it asks, click Install."
     say "The game starts on its own when the download finishes. Keep this window open."
-    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" >> "$LOGS/steam.log" 2>&1 &
 
     # Steam ignores an install request that arrives before sign-in, so wait
-    # until someone is signed in, then ask again (a few times, in case the
-    # window was missed) until the download starts.
-    users="$STEAM_DIR/config/loginusers.vdf"
+    # for it, then ask (up to 3 times, in case the window was missed) until
+    # the download starts.
+    wait_for_sign_in
     asked=0 next=0
     until game_installed; do
-        if [ ! -f "$MANIFEST" ] && grep -q AccountName "$users" 2>/dev/null; then
-            now=$(date +%s)
-            if [ $asked -lt 3 ] && [ "$now" -ge $next ]; then
-                [ $asked = 0 ] && sleep 15   # let Steam finish loading after sign-in
-                "$WINE" "$STEAM_DIR/steam.exe" "steam://install/$APPID" >> "$LOGS/steam.log" 2>&1 &
-                asked=$((asked + 1)) next=$(( $(date +%s) + 90 ))
-                [ $asked = 3 ] && say "No install window? In Steam, open Library, click just volleyball, then Install."
-            fi
+        if [ ! -f "$MANIFEST" ] && [ $asked -lt 3 ] && [ "$(date +%s)" -ge $next ]; then
+            "$WINE" "$STEAM_DIR/steam.exe" "steam://install/$APPID" >> "$LOGS/steam.log" 2>&1 &
+            asked=$((asked + 1)) next=$(( $(date +%s) + 90 ))
+            [ $asked = 3 ] && say "No install window? In Steam, open Library, click just volleyball, then Install."
         fi
         sleep 5
     done
@@ -194,11 +220,15 @@ install_game() {
 
 play() {
     step "Starting just volleyball"
-    say "Steam opens first; the game follows a few seconds later."
     [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ] && rosetta_note
+    # Launch only once Steam is online, so it can sync your cloud saves down
+    # before the game starts (Steam does the sync itself as part of -applaunch).
+    wait_for_sign_in
+    backup_saves before
+    say "Steam syncs your cloud saves, then starts the game."
+    say "If Steam says it couldn't sync, choose Retry, not Play Anyway, so an old save can't replace a newer one."
     # Godot's default (Direct3D 12) doesn't work here; Vulkan runs on Metal via MoltenVK.
-    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID --rendering-driver vulkan \
-        >> "$LOGS/steam.log" 2>&1 &
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" -applaunch $APPID --rendering-driver vulkan >> "$LOGS/steam.log" 2>&1 &
 
     for _ in $(seq 1 180); do game_running && break; sleep 1; done
     if ! game_running; then
@@ -208,8 +238,9 @@ play() {
     fi
     say "${green}Have fun!${off} You can minimise this window, but don't close it."
     while game_running; do sleep 3; done
-    say "Game closed. Shutting down Steam..."
-    sleep 3
+    say "Game closed. Letting Steam upload your save, then shutting it down..."
+    sleep 20   # Steam uploads cloud saves right after the game exits
+    backup_saves after
     stop_all
 }
 
@@ -235,6 +266,7 @@ install_steam
 stop_all
 first_steam_update
 if [ $RESET = 1 ]; then fix_steam_window force; else fix_steam_window; fi
+start_steam
 install_game
 play
 exit 0

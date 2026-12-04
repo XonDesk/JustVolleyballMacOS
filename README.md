@@ -31,6 +31,7 @@ Keep the Terminal window open while you play. When you quit the game, Steam clos
 | Steam window is black or sign-in fails | In Terminal, run the script with `--reset-steam` (`bash`, a space, drag the file in, then type ` --reset-steam`) |
 | Game or Steam got stuck | Run it with `--stop`, then double-click it again |
 | Notification: "App Update Required … Wine Staging … will not open in macOS 28" | Safe to ignore on macOS 27 and earlier. Apple is phasing out Rosetta, which Wine needs, in macOS 28. Whether the game still runs there depends on Wine or Apple changes before then |
+| Lost or old save | Your save syncs through Steam Cloud. The script also keeps the last 10 copies (before and after each session) in `~/Library/Application Support/JustVolleyball/save-backups`. If Steam says it couldn't sync, choose **Retry**, not **Play Anyway** |
 | Anything else | Send the folder `~/Library/Application Support/JustVolleyball/logs` to whoever gave you this |
 
 To uninstall, run it with `--uninstall`, or delete `~/Library/Application Support/JustVolleyball`.
