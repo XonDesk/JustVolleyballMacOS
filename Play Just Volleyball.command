@@ -163,8 +163,25 @@ install_game() {
     say "1. Sign in to Steam in the window that opens (only needed once)."
     say "2. When it asks, click Install."
     say "The game starts on its own when the download finishes. Keep this window open."
-    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" "steam://install/$APPID" >> "$LOGS/steam.log" 2>&1 &
-    until game_installed; do sleep 5; done
+    "$WINE" "$STEAM_DIR/steam.exe" "${STEAM_FLAGS[@]}" >> "$LOGS/steam.log" 2>&1 &
+
+    # Steam ignores an install request that arrives before sign-in, so wait
+    # until someone is signed in, then ask again (a few times, in case the
+    # window was missed) until the download starts.
+    users="$STEAM_DIR/config/loginusers.vdf"
+    asked=0 next=0
+    until game_installed; do
+        if [ ! -f "$MANIFEST" ] && grep -q AccountName "$users" 2>/dev/null; then
+            now=$(date +%s)
+            if [ $asked -lt 3 ] && [ "$now" -ge $next ]; then
+                [ $asked = 0 ] && sleep 15   # let Steam finish loading after sign-in
+                "$WINE" "$STEAM_DIR/steam.exe" "steam://install/$APPID" >> "$LOGS/steam.log" 2>&1 &
+                asked=$((asked + 1)) next=$(( $(date +%s) + 90 ))
+                [ $asked = 3 ] && say "No install window? In Steam, open Library, click just volleyball, then Install."
+            fi
+        fi
+        sleep 5
+    done
     say "${green}Installed.${off}"
 }
 
