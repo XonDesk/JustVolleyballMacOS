@@ -11,7 +11,7 @@ An unofficial script that runs **just volleyball** (Steam) on Apple Silicon Macs
    - It may ask for your Mac password to install Rosetta 2. Nothing appears while you type; that's normal.
    - A Steam window opens. Sign in with your Steam account and click **Install** for just volleyball.
    - The game starts by itself once it has downloaded.
-4. Next time, just double-click **Play Just Volleyball.command** again. The game starts in under a minute.
+4. Next time, double-click **Play Just Volleyball.command** on your Desktop (the script puts a shortcut there) or in this folder. The game starts in under a minute.
 
 Keep the Terminal window open while you play. When you quit the game, Steam closes too.
 
@@ -21,7 +21,7 @@ Keep the Terminal window open while you play. When you quit the game, Steam clos
 
 - A Mac with Apple Silicon (M1 or newer)
 - macOS 14 Sonoma or newer
-- About 3 GB of free space
+- About 5 GB of free space on the Mac's built-in drive (the script checks this before doing anything else, and never installs to an external drive)
 - just volleyball in your Steam library
 
 ## Problems
@@ -39,7 +39,7 @@ To uninstall, run it with `--uninstall`, or delete `~/Library/Application Suppor
 ## How it works
 
 - Downloads Gcenx's Wine Staging 11.21 build for macOS and checks its SHA-256.
-- Creates a Windows environment in `~/Library/Application Support/JustVolleyball/prefix` and installs Windows Steam into it.
+- Creates a Windows environment in `~/Library/Application Support/JustVolleyball/prefix` and installs Windows Steam into it. Windows programs only see `C:` (inside that folder): Wine's `Z:` drive for the whole Mac and any external-disk drives are removed, so Steam can't install anywhere else, and Desktop/Documents are separate from your Mac's, so Steam's shortcuts stay inside.
 - Replaces Steam's `steamwebhelper.exe` with a small wrapper (`support/`). The wrapper restarts the real helper with `--disable-gpu --single-process`, which fixes Steam's black window and failed sign-in under Wine. Every launch re-checks the wrapper, because Steam updates replace it.
 - Turns off Direct3D 12 for `volleyball.exe` in Wine's settings. Wine's Direct3D 12 can't build the game's graphics pipelines and crashes, so Godot falls back to Vulkan, which MoltenVK (bundled with Wine) translates to Metal.
 

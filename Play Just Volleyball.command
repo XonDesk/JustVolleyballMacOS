@@ -30,7 +30,7 @@ LOG="$LOGS/setup.log"
 
 export WINEPREFIX="$DATA/prefix"
 export WINEDEBUG=-all MVK_CONFIG_LOG_LEVEL=0 WINEMSYNC=0 WINEESYNC=0
-export WINEDLLOVERRIDES="mscoree,mshtml=" # skip the Mono/Gecko install prompts
+export WINEDLLOVERRIDES="mscoree,mshtml=;winemenubuilder.exe=d" # no Mono/Gecko prompts, no Wine shortcuts
 
 STEAM_DIR="$WINEPREFIX/drive_c/Program Files (x86)/Steam"
 MANIFEST="$STEAM_DIR/steamapps/appmanifest_$APPID.acf"
@@ -53,14 +53,23 @@ stop_all() { [ -x "$WINESERVER" ] && "$WINESERVER" -k >/dev/null 2>&1; true; }
 # ---------- setup steps ----------
 preflight() {
     [ "$(uname -s)" = Darwin ] || fail "This only works on a Mac."
+
+    # Everything goes in your home folder on the Mac's built-in drive, never
+    # an external disk. Check that and the free space before anything else.
+    mkdir -p "$DATA"
+    dev=$(df "$DATA" | awk 'NR==2 {print $1}')
+    if diskutil info "$dev" 2>/dev/null | grep -q 'Device Location: *External'; then
+        fail "Your home folder is on an external drive ($dev). This script installs only to the Mac's built-in drive."
+    fi
+    if game_installed; then need_gb=1; else need_gb=5; fi   # Wine + Steam + game is about 4.5 GB
+    free_gb=$(( $(df -k "$DATA" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
+    if [ "$free_gb" -lt $need_gb ]; then
+        fail "Not enough free space on your Mac's built-in drive: you need about $need_gb GB and have $free_gb GB. Free some space (Apple menu > System Settings > General > Storage) and try again."
+    fi
+
     [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ] || fail "This needs an Apple Silicon Mac (M1 or newer)."
     major=$(sw_vers -productVersion | cut -d. -f1)
     [ "$major" -ge 14 ] || fail "This needs macOS 14 (Sonoma) or newer. Update macOS in System Settings first."
-
-    if [ ! -d "$RUNTIME" ]; then
-        free_gb=$(( $(df -k "$HOME" | awk 'NR==2 {print $4}') / 1024 / 1024 ))
-        [ "$free_gb" -ge 3 ] || fail "Not enough free disk space. You need about 3 GB, and have ${free_gb} GB."
-    fi
 
     if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
         step "Installing Rosetta 2 (Apple's translator for Intel apps)"
@@ -163,6 +172,31 @@ game_installed() {
 }
 
 game_running() { pgrep -U "$(id -u)" -f 'volleyball\.exe' >/dev/null 2>&1; }
+
+isolate_prefix() {
+    # Windows programs see only C: (inside the setup folder). Wine normally
+    # adds Z: for the whole Mac, plus letters for external disks, and Steam
+    # would offer those as install locations.
+    for d in "$WINEPREFIX/dosdevices/"*; do
+        case $(basename "$d") in c:) ;; *) rm -f "$d" ;; esac
+    done
+    # Wine links Desktop, Documents etc. to your Mac folders, so Steam's
+    # game shortcut landed on the Mac desktop (and opened Mac Steam). Give
+    # Windows its own folders instead.
+    for d in "$WINEPREFIX/drive_c/users/$USER/"{Desktop,Documents,Downloads,Music,Pictures,Videos}; do
+        [ -L "$d" ] && rm -f "$d" && mkdir -p "$d"
+    done
+    # Remove a Steam shortcut that already reached the Mac desktop...
+    for f in "$HOME/Desktop/"*.url; do
+        [ -f "$f" ] && grep -q "rungameid/$APPID" "$f" && rm -f "$f"
+    done
+    # ...and put a shortcut to this script there instead. Running the script
+    # from a new place updates it.
+    link="$HOME/Desktop/Play Just Volleyball.command"
+    if [ "$HERE" != "$HOME/Desktop" ] && { [ -L "$link" ] || [ ! -e "$link" ]; }; then
+        ln -sfn "$HERE/Play Just Volleyball.command" "$link"
+    fi
+}
 
 configure_game() {
     # Wine offers Direct3D 12 (via vkd3d), which Godot picks by default but
@@ -292,6 +326,7 @@ install_steam
 stop_all
 first_steam_update
 if [ $RESET = 1 ]; then fix_steam_window force; else fix_steam_window; fi
+isolate_prefix
 configure_game
 start_steam
 install_game
